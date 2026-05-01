@@ -1,0 +1,24 @@
+title: "逆引き Rust Web API 開発 — Axum で学ぶ実践パターン"
+summary: |
+  ヘルプデスクアプリケーションの実コードをベースに、
+  Axum + sqlx による REST API 開発の実践パターンを逆引き形式で解説します。
+  「〇〇したい」から必要な知識にたどり着ける構成です。
+topics: ["rust", "axum", "api", "sqlx", "backend"]
+published: true
+price: 0
+chapters:
+  - summary
+  - 01-project-overview
+  - 02-startup
+  - 03-routing
+  - 04-handlers
+  - 05-state-di
+  - 06-error-response
+  - 07-models-db
+  - 08-services
+  - 09-ownership
+  - 10-error-handling
+  - 11-async
+  - 12-lifetime
+  - 13-conversion-patterns
+  - 14-libs-cheatsheet

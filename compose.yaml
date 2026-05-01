@@ -1,0 +1,139 @@
+# =============================================================================
+# compose.yaml — Docker Compose によるマルチコンテナ構成
+# =============================================================================
+#
+# このファイルは開発環境の全サービスを定義します。
+# `docker compose up` で以下の 4 つのコンテナが起動します:
+#
+#   1. db:       PostgreSQL データベース
+#   2. azurite:  Azure Blob Storage のローカルエミュレータ
+#   3. backend:  Rust/Axum バックエンド API
+#   4. frontend: React フロントエンド（Nginx で配信）
+#
+# 環境変数は .env ファイルから読み込まれます（${VAR} 構文で参照）。
+# 初回セットアップ: cp .env.example .env して値を設定してください。
+#
+# 起動順序:
+#   db (healthcheck pass) → azurite (started) → backend → frontend
+#   depends_on で依存関係を定義し、DB が準備完了してから backend が起動します。
+# =============================================================================
+
+services:
+  # ---------------------------------------------------------------------------
+  # db — PostgreSQL データベース
+  # ---------------------------------------------------------------------------
+  # postgres:16-alpine は軽量な Alpine Linux ベースの PostgreSQL 16 イメージ。
+  db:
+    image: postgres:16-alpine
+    ports:
+      # ホスト側の ${POSTGRES_PORT} をコンテナの 5432（PostgreSQL デフォルト）にマッピング。
+      # ホストから直接 DB に接続したい場合（psql, DB クライアント等）に使用。
+      - "${POSTGRES_PORT}:5432"
+    environment:
+      # PostgreSQL の初期化パラメータ。初回起動時にユーザーとDBが自動作成される。
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      # 名前付きボリュームでデータを永続化。
+      # コンテナを再作成してもデータは保持される。
+      # `docker compose down -v` でボリュームごと削除可能（データも消える）。
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      # pg_isready コマンドで PostgreSQL が接続を受け付ける状態か確認。
+      # backend の depends_on: condition: service_healthy で使用。
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s      # 5秒間隔でチェック
+      timeout: 5s        # 5秒以内に応答がなければ失敗
+      retries: 5          # 5回連続失敗で unhealthy
+
+  # ---------------------------------------------------------------------------
+  # azurite — Azure Blob Storage ローカルエミュレータ
+  # ---------------------------------------------------------------------------
+  # Azurite は Azure Storage のローカルエミュレータで、
+  # 開発環境で Azure への接続なしに Blob Storage をテストできます。
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite
+    ports:
+      # ポート 10000 は Azurite の Blob サービスのデフォルトポート。
+      - "${AZURITE_BLOB_PORT}:10000"
+    volumes:
+      # Azurite のデータを永続化
+      - azurite-data:/data
+    command: >-
+      azurite-blob
+      --blobHost 0.0.0.0
+      --blobPort 10000
+      --loose
+      --disableTelemetry
+      --skipApiVersionCheck
+    # command オプションの説明:
+    #   azurite-blob: Blob サービスのみ起動（Queue, Table は不要）
+    #   --blobHost 0.0.0.0: 全インターフェースでリッスン（コンテナ外からアクセス可能に）
+    #   --loose: SDK バージョンチェックを緩和（古い SDK でも動作）
+    #   --disableTelemetry: テレメトリ送信を無効化
+    #   --skipApiVersionCheck: API バージョンチェックをスキップ
+
+  # ---------------------------------------------------------------------------
+  # backend — Rust/Axum バックエンド API
+  # ---------------------------------------------------------------------------
+  backend:
+    build:
+      context: .                       # ビルドコンテキスト（Dockerfile のルートディレクトリ）
+      dockerfile: Dockerfile.backend   # 使用する Dockerfile
+    ports:
+      - "${BACKEND_PORT}:8080"         # ホスト:コンテナ内ポート
+    environment:
+      # backend コンテナ内の環境変数。config.rs で読み込まれる。
+      # Docker ネットワーク内では ${POSTGRES_HOST}（= "db" サービス名）で DB にアクセス。
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:5432/${POSTGRES_DB}
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: "8080"
+      # Azurite（ローカル Blob Storage エミュレータ）への接続文字列
+      AZURE_STORAGE_CONNECTION_STRING: ${AZURITE_BLOB_CONNECTION_STRING}
+      AZURE_STORAGE_CONTAINER_NAME: ${AZURITE_BLOB_CONTAINER_NAME}
+      # AI サービス設定（オプショナル — 未設定でも backend は動作する）
+      AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT: ${AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT}
+      AZURE_DOCUMENT_INTELLIGENCE_KEY: ${AZURE_DOCUMENT_INTELLIGENCE_KEY}
+      AZURE_DOCUMENT_INTELLIGENCE_API_VERSION: ${AZURE_DOCUMENT_INTELLIGENCE_API_VERSION}
+      AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT}
+      AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY}
+      AZURE_OPENAI_DEPLOYMENT_NAME: ${AZURE_OPENAI_DEPLOYMENT_NAME}
+      AZURE_OPENAI_API_VERSION: ${AZURE_OPENAI_API_VERSION}
+      # TLS 証明書（社内プロキシ等で必要な場合）
+      SSL_CERT_FILE: /etc/ssl/certs/nscacert.pem
+    volumes:
+      # ホストの証明書ファイルをコンテナにマウント（:ro = 読み取り専用）
+      - ./.certs/nscacert.pem:/etc/ssl/certs/nscacert.pem:ro
+    depends_on:
+      db:
+        # service_healthy: db の healthcheck が pass するまで待機。
+        # これにより、DB が準備完了してから backend が起動する。
+        condition: service_healthy
+      azurite:
+        # service_started: azurite コンテナが起動したら（healthy チェック不要）。
+        condition: service_started
+
+  # ---------------------------------------------------------------------------
+  # frontend — React フロントエンド
+  # ---------------------------------------------------------------------------
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    ports:
+      - "${FRONTEND_PORT}:80"          # Nginx のデフォルトポート 80 にマッピング
+    volumes:
+      - ./.certs/nscacert.pem:/etc/ssl/certs/nscacert.pem:ro
+    depends_on:
+      - backend                         # backend が起動してからフロントを起動
+
+# ---------------------------------------------------------------------------
+# ボリューム定義
+# ---------------------------------------------------------------------------
+# 名前付きボリュームはコンテナのライフサイクルとは独立してデータを保持します。
+# `docker compose down` ではボリュームは削除されません。
+# `docker compose down -v` でボリュームも含めて完全削除できます。
+volumes:
+  db-data:        # PostgreSQL のデータファイル
+  azurite-data:   # Azurite（Blob Storage エミュレータ）のデータ

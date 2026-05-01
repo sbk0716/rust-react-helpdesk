@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>逆引き Rust Web API 開発 — Axum で学ぶ実践パターン</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background: #1a1a1a;
+        }
+
+        .cover {
+            width: 500px;
+            height: 700px;
+            background: linear-gradient(170deg, #0c0c0c 0%, #1a0d00 50%, #2a1500 100%);
+            position: relative;
+            overflow: hidden;
+            box-shadow: 0 25px 80px rgba(0, 0, 0, 0.5);
+        }
+
+        /* グリッドパターン背景（コード・構造を想起） */
+        .grid-pattern {
+            position: absolute;
+            inset: 0;
+            background-image:
+                linear-gradient(rgba(255, 120, 0, 0.03) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255, 120, 0, 0.03) 1px, transparent 1px);
+            background-size: 24px 24px;
+            z-index: 1;
+        }
+
+        /* 上部のグロー（Rust オレンジ） */
+        .glow-top {
+            position: absolute;
+            width: 600px;
+            height: 400px;
+            background: radial-gradient(ellipse, rgba(255, 120, 0, 0.08) 0%, transparent 60%);
+            top: -200px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 2;
+        }
+
+        /* ギアモチーフ（Rust の歯車を想起） */
+        .gear-viz {
+            position: absolute;
+            z-index: 3;
+            right: -60px;
+            top: 50%;
+            transform: translateY(-50%);
+            opacity: 0.04;
+        }
+
+        .gear-outer {
+            width: 220px;
+            height: 220px;
+            border: 4px solid #ff7800;
+            border-radius: 50%;
+            position: relative;
+        }
+
+        .gear-inner {
+            width: 80px;
+            height: 80px;
+            border: 3px solid #ff7800;
+            border-radius: 50%;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+        }
+
+        .gear-tooth {
+            position: absolute;
+            width: 30px;
+            height: 4px;
+            background: #ff7800;
+            top: 50%;
+            left: 50%;
+            transform-origin: center center;
+        }
+
+        .gear-tooth:nth-child(1) { transform: translate(-50%, -50%) rotate(0deg) translateX(100px); }
+        .gear-tooth:nth-child(2) { transform: translate(-50%, -50%) rotate(45deg) translateX(100px); }
+        .gear-tooth:nth-child(3) { transform: translate(-50%, -50%) rotate(90deg) translateX(100px); }
+        .gear-tooth:nth-child(4) { transform: translate(-50%, -50%) rotate(135deg) translateX(100px); }
+        .gear-tooth:nth-child(5) { transform: translate(-50%, -50%) rotate(180deg) translateX(100px); }
+        .gear-tooth:nth-child(6) { transform: translate(-50%, -50%) rotate(225deg) translateX(100px); }
+        .gear-tooth:nth-child(7) { transform: translate(-50%, -50%) rotate(270deg) translateX(100px); }
+        .gear-tooth:nth-child(8) { transform: translate(-50%, -50%) rotate(315deg) translateX(100px); }
+
+        /* コードライン装飾 */
+        .code-lines {
+            position: absolute;
+            z-index: 2;
+            left: 30px;
+            bottom: 120px;
+            opacity: 0.04;
+        }
+
+        .code-line {
+            height: 2px;
+            background: #ff7800;
+            margin-bottom: 8px;
+            border-radius: 1px;
+        }
+
+        .code-line:nth-child(1) { width: 80px; }
+        .code-line:nth-child(2) { width: 120px; margin-left: 16px; }
+        .code-line:nth-child(3) { width: 100px; margin-left: 16px; }
+        .code-line:nth-child(4) { width: 60px; margin-left: 32px; }
+        .code-line:nth-child(5) { width: 90px; margin-left: 16px; }
+        .code-line:nth-child(6) { width: 70px; }
+
+        /* メインコンテンツ */
+        .content {
+            position: relative;
+            z-index: 10;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            padding: 45px 50px 60px;
+        }
+
+        /* タイトルエリア */
+        .title-area {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+        }
+
+        .tech-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            background: rgba(255, 120, 0, 0.08);
+            border: 1px solid rgba(255, 120, 0, 0.25);
+            padding: 8px 14px;
+            border-radius: 4px;
+            font-size: 10px;
+            font-weight: 600;
+            color: #ff7800;
+            text-transform: uppercase;
+            letter-spacing: 1.5px;
+            margin-bottom: 45px;
+            width: fit-content;
+        }
+
+        .badge-dot {
+            width: 5px;
+            height: 5px;
+            background: #ff7800;
+            border-radius: 50%;
+        }
+
+        .main-title {
+            font-size: 42px;
+            font-weight: 800;
+            color: #ffffff;
+            line-height: 1.2;
+            margin-bottom: 30px;
+            letter-spacing: -1px;
+        }
+
+        .main-title .highlight {
+            background: linear-gradient(90deg, #ff7800, #ffaa44);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .subtitle {
+            font-size: 15px;
+            font-weight: 500;
+            color: rgba(255, 255, 255, 0.35);
+            margin-bottom: 50px;
+            letter-spacing: 1px;
+            line-height: 1.4;
+        }
+
+        .author {
+            font-size: 12px;
+            color: rgba(255, 255, 255, 0.3);
+            font-weight: 500;
+            letter-spacing: 0.5px;
+        }
+
+        /* フッターエリア */
+        .footer-area {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            padding-top: 30px;
+            border-top: 1px solid rgba(255, 255, 255, 0.04);
+        }
+
+        .tech-stack {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .tech-icon {
+            font-size: 10px;
+            color: rgba(255, 255, 255, 0.4);
+            font-weight: 500;
+            font-family: 'SF Mono', Monaco, 'Courier New', monospace;
+        }
+
+        .tech-icon:not(:last-child)::after {
+            content: "\00b7";
+            margin-left: 6px;
+            color: rgba(255, 255, 255, 0.2);
+        }
+
+        .version {
+            font-size: 16px;
+            font-weight: 700;
+            color: rgba(255, 255, 255, 0.08);
+            letter-spacing: -1px;
+        }
+    </style>
+</head>
+<body>
+    <div class="cover">
+        <!-- 背景エフェクト -->
+        <div class="grid-pattern"></div>
+        <div class="glow-top"></div>
+
+        <!-- ギアモチーフ（Rust） -->
+        <div class="gear-viz">
+            <div class="gear-outer">
+                <div class="gear-inner"></div>
+                <div class="gear-tooth"></div>
+                <div class="gear-tooth"></div>
+                <div class="gear-tooth"></div>
+                <div class="gear-tooth"></div>
+                <div class="gear-tooth"></div>
+                <div class="gear-tooth"></div>
+                <div class="gear-tooth"></div>
+                <div class="gear-tooth"></div>
+            </div>
+        </div>
+
+        <!-- コードライン装飾 -->
+        <div class="code-lines">
+            <div class="code-line"></div>
+            <div class="code-line"></div>
+            <div class="code-line"></div>
+            <div class="code-line"></div>
+            <div class="code-line"></div>
+            <div class="code-line"></div>
+        </div>
+
+        <!-- コンテンツ -->
+        <div class="content">
+            <div class="title-area">
+                <div class="tech-badge">
+                    <span class="badge-dot"></span>
+                    Cookbook
+                </div>
+
+                <h1 class="main-title">
+                    逆引き<br>
+                    <span class="highlight">Rust Web API</span><br>
+                    開発
+                </h1>
+
+                <div class="subtitle">
+                    Axum で学ぶ実践パターン
+                </div>
+
+                <p class="author">by shibatoki</p>
+            </div>
+
+            <div class="footer-area">
+                <div class="tech-stack">
+                    <div class="tech-icon">Axum</div>
+                    <div class="tech-icon">sqlx</div>
+                    <div class="tech-icon">tokio</div>
+                    <div class="tech-icon">serde</div>
+                </div>
+                <div class="version">2026</div>
+            </div>
+        </div>
+    </div>
+</body>
+</html>
